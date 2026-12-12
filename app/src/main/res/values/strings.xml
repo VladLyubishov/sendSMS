@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SMS Рассылка</string>
+    <string name="notification_channel_sending">Отправка SMS</string>
+    <string name="notification_channel_results">Результаты отправки</string>
+</resources>
