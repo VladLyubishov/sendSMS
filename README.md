@@ -26,7 +26,7 @@
 |---|---|
 | Язык | Kotlin 2.2 (встроенная поддержка в AGP 9) |
 | UI | Jetpack Compose, Material 3 (Compose BOM 2026.02.01) |
-| БД | Room 2.8.4 + KSP, корутины, Flow |
+| БД | Room 2.8.4 + KSP, SQLCipher 4.20, корутины, Flow |
 | Архитектура | MVVM, `StateFlow`, ручной DI-контейнер |
 | Навигация | Navigation Compose |
 | Фоновая работа | Foreground Service (`dataSync`) |
@@ -35,11 +35,31 @@
 ## Сборка и запуск
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+.\gradlew.bat :app:assembleRelease
+adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk`.
+APK: `app\build\outputs\apk\release\app-release.apk`.
+
+Release-сборка подписывается ключом из `keystore.properties` в корне проекта
+(файлы `keystore.properties` и `release.keystore` в `.gitignore` и в репозиторий
+не попадают). Если файла нет, Gradle соберёт неподписанный APK. Создать ключ:
+
+```powershell
+& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore release.keystore `
+  -alias bulksms -keyalg RSA -keysize 4096 -validity 10000 -storetype PKCS12
+```
+
+`keystore.properties`:
+
+```properties
+storeFile=release.keystore
+storePassword=<пароль>
+keyAlias=bulksms
+keyPassword=<пароль>
+```
+
+Debug-сборка (`:app:assembleDebug`) по-прежнему доступна для разработки.
 
 Юнит-тесты утилит:
 
@@ -67,25 +87,30 @@ APK: `app\build\outputs\apk\debug\app-debug.apk`.
 Как выпускать и ставить обновления:
 
 1. Устанавливайте новый APK **поверх** старого: откройте файл на телефоне и
-   нажмите «Обновить» либо выполните
-   `adb install -r SMS-Rassylka-X.Y-debug.apk`. **Не удаляйте приложение перед
-   обновлением** — удаление стирает базу и настройки.
+   нажмите «Обновить» либо выполните `adb install -r SMS-Rassylka-X.Y.apk`.
+   **Не удаляйте приложение перед обновлением** — удаление стирает базу и
+   настройки.
 2. Все сборки используют один `applicationId` (`com.example.bulksms`) и одну
-   подпись (debug-ключ этой машины). Если подпись сменится, Android откажется
+   release-подпись (`release.keystore`). Если подпись сменится, Android откажется
    устанавливать обновление поверх и потребует удалить приложение — вместе с
    данными.
-3. `versionCode` увеличивается с каждым выпуском (1.0 → 1.1 → ...), иначе
+3. Переход с debug-сборки 1.1 на release 1.2 — разовый: подписи несовместимы,
+   поэтому Android потребует удалить старую версию, и данные не перенесутся.
+   Начиная с 1.2 обновления ставятся поверх без потери данных.
+4. `versionCode` увеличивается с каждым выпуском (1.0 → 1.1 → 1.2 → ...), иначе
    установщик может не увидеть обновление. Версию можно проверить в
    «Настройки → О приложении».
-4. При будущих изменениях схемы Room добавляются миграции; база не
+5. При будущих изменениях схемы Room добавляются миграции; база не
    пересоздаётся, данные переносятся.
-5. Сохраните копии `%USERPROFILE%\.android\debug.keystore` и выпущенных APK:
+6. Сохраните копии `release.keystore`, `keystore.properties` и выпущенных APK:
    без ключа не получится собрать обновление, совместимое с установленной
-   версией.
+   версией. Пароль из `keystore.properties` храните в менеджере паролей.
 
-Android Auto Backup (`allowBackup=true`) включён, но для sideload-сборок не
-гарантирует восстановление. Для полной страховки от удаления приложения или
-смены телефона можно добавить экспорт/импорт данных в файл — это отдельная
+Android Auto Backup отключён (`allowBackup=false`), и правила
+`dataExtractionRules` исключают данные из облачного бэкапа и переноса между
+устройствами. База Room шифруется SQLCipher, а случайный пароль хранится
+зашифрованным ключом Android Keystore, который не покидает устройство. Для
+резервной копии при смене телефона нужен экспорт/импорт в файл — это отдельная
 задача.
 
 ## Разрешения
@@ -104,6 +129,19 @@ Android Auto Backup (`allowBackup=true`) включён, но для sideload-с
 > приложениям, назначенным обработчиком SMS по умолчанию, или при наличии
 > одобренного исключения. Для личного/корпоративного распространения APK
 > это ограничение не применяется.
+
+## Безопасность
+
+- Приложению не нужно разрешение `INTERNET`: данные не могут уйти по сети.
+- `SmsSendService` и `SmsStatusReceiver` не экспортируются, а отчёты SMS идут
+  через явные `PendingIntent` с `FLAG_IMMUTABLE`.
+- База Room зашифрована SQLCipher; пароль генерируется случайно и хранится
+  зашифрованным ключом Android Keystore.
+- `allowBackup=false` и `dataExtractionRules` исключают базу и настройки из
+  облачного бэкапа и переноса между устройствами.
+- Release-APK подписывается собственным ключом и не содержит `debuggable`.
+- Тексты и номера не логируются, не пишутся во внешнюю память и не копируются
+  в буфер обмена.
 
 ## Как устроена отправка
 
@@ -132,6 +170,7 @@ app/src/main/java/com/example/bulksms/
 │   │                          MessageHistory, MessageStatus, SendSettings
 │   └── repository/            Group/Template/History/Settings репозитории
 ├── domain/                    SmsSender, ContactResolver, SendCoordinator
+├── security/                  DbPassphraseStore (пароль SQLCipher в Keystore)
 ├── service/                   SmsSendService, SmsStatusReceiver, SmsNotifications
 ├── ui/
 │   ├── MainActivity.kt
@@ -163,7 +202,9 @@ app/src/main/java/com/example/bulksms/
   могут остаться в статусе `PENDING` — их можно отправить повторно из истории.
 - На Android 15+ у Foreground Service типа `dataSync` есть лимит около 6 часов
   в сутки; очень большие рассылки могут потребовать повторного запуска.
-- Текст и номера хранятся в локальной Room-базе без шифрования.
+- База Room зашифрована SQLCipher; ключ защищён Android Keystore. При полной
+  компрометации разблокированного устройства (root, отладка по USB) данные
+  остаются доступны.
 - Приложение предназначено для своих контактов и согласованных оповещений;
   массовый спам приведёт к блокировке номера оператором.
 

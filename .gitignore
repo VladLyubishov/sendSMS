@@ -15,6 +15,7 @@ app/build/
 # Signing secrets
 *.jks
 *.keystore
+keystore.properties
 
 # Build artifacts
 *.apk
